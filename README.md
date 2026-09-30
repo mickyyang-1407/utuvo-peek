@@ -7,6 +7,10 @@ per-channel waveforms and meters up to 7.1.4, and the BWF / iXML / ADM details o
 [Download for Mac (Apple Silicon, macOS 14+)](https://github.com/mickyyang-1407/utuvo-peek/releases/latest) ·
 [繁體中文](README.zh-Hant.md) · Free · MIT
 
+[![Watch the 2-minute tutorial](docs/screenshots/tutorial-poster.webp)](https://mickyyang-1407.github.io/utuvo-peek/)
+
+▶ [Watch the tutorial](https://mickyyang-1407.github.io/utuvo-peek/) (2:12, Traditional Chinese narration, 5 MB) · full quality in the [release assets](https://github.com/mickyyang-1407/utuvo-peek/releases/latest)
+
 ![Peek previewing a 7.1.4 ADM master](docs/screenshots/dark-714-channels.webp)
 
 ## What it shows
@@ -69,7 +73,7 @@ swift test                       # unit tests only
 "build/UTUVO Peek.app/Contents/MacOS/PeekHost" --analyze file.wav   # loudness as JSON
 ```
 
-`scripts/package-release.sh` makes the signed, notarized DMG (needs your own Developer ID identity
+`docs/` is the GitHub Pages site (tutorial video and screenshots). `scripts/package-release.sh` makes the signed, notarized DMG (needs your own Developer ID identity
 and a `notarytool` Keychain profile). `scripts/blender/` re-renders the small UI plates with Blender.
 
 ```

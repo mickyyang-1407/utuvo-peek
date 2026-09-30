@@ -31,6 +31,10 @@ for name in ("blender", "icon"):
 for name in ("README.md", "README.zh-Hant.md"):
     shutil.copy2(root / "Public" / name, target / name)
 shutil.copytree(root / "Public" / "screenshots", target / "docs" / "screenshots", dirs_exist_ok=True, ignore=ignore)
+# GitHub Pages (main /docs): the tutorial page, a 720p web cut of the video (~5 MB) and its poster.
+shutil.copytree(root / "Public" / "site", target / "docs", dirs_exist_ok=True, ignore=ignore)
+for stale in ("light-stereo-waveform.webp", "light-714-channels.webp"):
+    (target / "docs" / "screenshots" / stale).unlink(missing_ok=True)
 (target / ".gitignore").write_text(".build/\n.swiftpm/\nbuild/\nDerivedData/\n.DS_Store\nxcuserdata/\nPackage.resolved\n"
                                    ".utuvo-public-export\n__pycache__/\n*.log\n")
 print(f"Exported to {target}; existing Git metadata and unrelated files were preserved.")

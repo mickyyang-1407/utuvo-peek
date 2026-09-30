@@ -7,6 +7,10 @@
 [下載 Mac 版（Apple Silicon、macOS 14 以上）](https://github.com/mickyyang-1407/utuvo-peek/releases/latest) ·
 [English](README.md) · 免費 · MIT 開源
 
+[![看兩分鐘教學影片](docs/screenshots/tutorial-poster.webp)](https://mickyyang-1407.github.io/utuvo-peek/)
+
+▶ [看教學影片](https://mickyyang-1407.github.io/utuvo-peek/)（2:12，繁中旁白，5 MB）・原畫質在 [Release 附件](https://github.com/mickyyang-1407/utuvo-peek/releases/latest)
+
 ![Peek 預覽 7.1.4 ADM 母帶](docs/screenshots/dark-714-channels.webp)
 
 ## 看得到什麼
