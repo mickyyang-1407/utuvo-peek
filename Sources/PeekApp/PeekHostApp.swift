@@ -32,6 +32,15 @@ import PeekCore
     private var request: Task<Void, Never>?
     private var scopedURL: URL?
     private var openPanel: NSOpenPanel?
+    /// Finder "Open With" can deliver a file before the window exists (cold launch).
+    private var pendingURL: URL?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        guard let window else { pendingURL = url; return }
+        window.makeKeyAndOrderFront(nil)
+        open(url)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600),
@@ -130,6 +139,7 @@ import PeekCore
         NSApp.mainMenu = menu
         w.center(); w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if let url = pendingURL { pendingURL = nil; self.open(url) }
     }
     @objc private func openFile() {
         guard let window else { return }

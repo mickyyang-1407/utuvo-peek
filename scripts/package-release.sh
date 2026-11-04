@@ -53,11 +53,13 @@ UTUVO Peek — Quick Look for audio files
 2. 從「應用程式」打開一次 UTUVO Peek，再關掉（這一步讓 Finder 登記預覽功能）。
 3. 在 Finder 選一個音檔，按空白鍵：預覽出現就會自動播放，再按一次空白鍵關閉並停止。
    若仍是系統的預覽：系統設定 › 一般 › 登入項目與延伸功能 › Quick Look，確認 UTUVO Peek 已勾選。
+   macOS 14–26：空白鍵一律是 Apple 的音訊預覽（系統限制）。請在音檔上按右鍵 › 打開方式 › UTUVO Peek。
 
 1. Drag UTUVO Peek to Applications.
 2. Open UTUVO Peek once from Applications, then quit it (this registers the Quick Look extension).
 3. In Finder, select an audio file and press Space: the preview plays automatically; press Space again to close and stop.
    If the system preview still appears: System Settings › General › Login Items & Extensions › Quick Look, enable UTUVO Peek.
+   macOS 14–26: Space always shows Apple's audio preview (a system limit). Right-click the file › Open With › UTUVO Peek.
 
 No network, no analytics. Requires macOS 14+ and Apple Silicon. MIT licensed:
 https://github.com/mickyyang-1407/utuvo-peek

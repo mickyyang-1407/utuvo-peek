@@ -45,6 +45,11 @@ Screenshots use generated demo audio; the meter values in them are a fixed illus
 If Finder still shows the system preview, open System Settings › General › Login Items & Extensions ›
 Quick Look and make sure UTUVO Peek is enabled.
 
+**macOS 14–26:** Finder's Space key always uses Apple's own audio preview on these versions;
+macOS does not let a third-party Quick Look extension replace it for audio files (seen on macOS 15.8
+and 26.5). Space-key preview with UTUVO Peek needs macOS 27. On earlier versions, right-click the file ›
+**Open With › UTUVO Peek**: the same preview, playback and measurements open in the app window.
+
 ## Privacy and resources
 
 - Everything is computed on your Mac. No network access, no analytics.
@@ -62,6 +67,7 @@ Quick Look and make sure UTUVO Peek is enabled.
   with enough outputs.
 - BWF `bext` v1/v2 extensions and iXML beyond the common tags are ignored.
 - No Finder thumbnail extension.
+- Space-key preview in Finder needs macOS 27; on macOS 14–26 use Open With (see Install).
 
 ## Build from source
 
