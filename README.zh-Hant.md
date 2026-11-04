@@ -4,7 +4,7 @@
 給交付音訊的人用的 macOS 原生 Quick Look 延伸功能——響度、True Peak、最多 7.1.4 的分軌波形與表頭，
 還有檔案裡的 BWF／iXML／ADM 資訊。
 
-[下載 Mac 版（Apple Silicon、macOS 14 以上）](https://github.com/mickyyang-1407/utuvo-peek/releases/latest) ·
+[下載 Mac 版（Apple Silicon · 空白鍵預覽需 macOS 27，macOS 14–26 用「打開方式」）](https://github.com/mickyyang-1407/utuvo-peek/releases/latest) ·
 [English](README.md) · 免費 · MIT 開源
 
 [![看兩分鐘教學影片](docs/screenshots/tutorial-poster.webp)](https://mickyyang-1407.github.io/utuvo-peek/)

@@ -4,7 +4,7 @@
 A native macOS Quick Look extension for people who deliver audio — loudness, true peak,
 per-channel waveforms and meters up to 7.1.4, and the BWF / iXML / ADM details of the file.
 
-[Download for Mac (Apple Silicon, macOS 14+)](https://github.com/mickyyang-1407/utuvo-peek/releases/latest) ·
+[Download for Mac (Apple Silicon · Space preview on macOS 27, Open With on macOS 14–26)](https://github.com/mickyyang-1407/utuvo-peek/releases/latest) ·
 [繁體中文](README.zh-Hant.md) · Free · MIT
 
 [![Watch the 2-minute tutorial](docs/screenshots/tutorial-poster.webp)](https://mickyyang-1407.github.io/utuvo-peek/)
