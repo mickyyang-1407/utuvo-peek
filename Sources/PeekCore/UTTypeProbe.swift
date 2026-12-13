@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 /// UTType probe order (all macOS 14+ public UTTypes, verified in
 /// `docs/API-FEASIBILITY.md` §2):
 ///
-/// 1. Try `UTType(filenameExtension:)`. Returns nil for unusual
-///    extensions — fall back to magic-byte inspection.
+/// 1. Try `UTType(filenameExtension:)`. Returns nil or a dynamic type
+///    for unusual extensions — fall back to magic-byte inspection.
 /// 2. If we already know the parent UTI is `public.audio`, return
 ///    `UTType.audio` regardless of the container.
 ///
@@ -44,7 +44,7 @@ public enum UTTypeProbe {
     /// `AVAudioFile` for decoding.
     public static func probe(_ url: URL) -> Result {
         // 1) extension-based
-        if let extType = UTType(filenameExtension: url.pathExtension) {
+        if let extType = UTType(filenameExtension: url.pathExtension), !extType.isDynamic {
             if supportedIdentifiers.contains(extType.identifier)
                 || extType.conforms(to: .audio) {
                 return Result(

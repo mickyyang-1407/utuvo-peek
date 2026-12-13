@@ -23,7 +23,7 @@ public final class PeekPreviewViewController: AudioPreviewController, QLPreviewi
     public override func viewWillDisappear() {
         previewIsVisible = false
         autoplayPending = false
-        super.viewWillDisappear() // Cancels loading and stops playback immediately.
+        super.viewWillDisappear() // Suspends loading and stops playback immediately.
     }
 
     private func autoplayIfReady() {

@@ -100,9 +100,17 @@ public final class MultichannelPlayer {
         engine.prepare()
     }
 
+    private static let teardown = DispatchQueue(label: "com.utuvo.peek.player-teardown")
+
     deinit {
-        player.removeTap(onBus: 0)
-        engine.stop()
+        // The meter tap holds `self` while it runs, so the last release can happen on AVFAudio's
+        // tap queue. removeTap/stop wait for that queue and would trap there: hand them off.
+        let engine = engine, player = player, environment = environment, file = file
+        Self.teardown.async {
+            player.removeTap(onBus: 0)
+            engine.stop()
+            withExtendedLifetime((environment, file)) {}
+        }
     }
 
     private func installMeterTap(channels: Int) {

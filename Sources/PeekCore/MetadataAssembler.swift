@@ -21,6 +21,7 @@ public struct MetadataAssembler {
             sampleRateHz: rate, bitDepth: Self.bitDepth(original),
             channels: Int(original.channelCount), channelLayoutName: Self.friendlyChannelLayout(original.channelLayout),
             creationDate: attrs[.creationDate] as? Date, modificationDate: attrs[.modificationDate] as? Date)
+        md.bitRate = Self.constantBitRate(original)
         md.channelLabels = ChannelMap.resolve(original).labels
         // Raw label numbers / bitmaps mean nothing to a reader: name the layout the file declares.
         if let raw = md.channelLayoutName, ["Channel labels", "Speaker bitmap", "Layout tag"].contains(where: raw.hasPrefix) {
@@ -79,6 +80,18 @@ public struct MetadataAssembler {
               a.mBitsPerChannel > 0 else { return nil }
         return Int(a.mBitsPerChannel)
     }
+    /// Exact stored data rate, only for formats with a fixed byte count per frame.
+    /// Compressed formats stay nil: AudioToolbox / AVFoundation return estimates
+    /// that disagree with each other and can be far off for VBR files.
+    static func constantBitRate(_ format: AVAudioFormat) -> Int? {
+        let a = format.streamDescription.pointee
+        guard [kAudioFormatLinearPCM, kAudioFormatULaw, kAudioFormatALaw].contains(a.mFormatID),
+              a.mFramesPerPacket == 1, a.mBytesPerPacket > 0 else { return nil }
+        // A non-interleaved description counts bytes for one channel only.
+        let planes = a.mFormatID == kAudioFormatLinearPCM && a.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
+            ? Double(a.mChannelsPerFrame) : 1
+        return Int(exactly: (a.mSampleRate * Double(a.mBytesPerPacket) * planes * 8).rounded()).flatMap { $0 > 0 ? $0 : nil }
+    }
     static func codecHint(_ format: AVAudioFormat) -> String {
         switch format.streamDescription.pointee.mFormatID {
         case kAudioFormatLinearPCM: return "PCM"
@@ -125,9 +138,13 @@ public struct MetadataAssembler {
             let items = try await asset.load(.commonMetadata)
             for item in items.prefix(256) where item.commonKey == .commonKeyArtwork {
                 try Task.checkCancellation()
-                if let data = try await item.load(.dataValue), data.count <= 4 * 1024 * 1024 {
-                    md.artworkData = data
-                    break
+                if let data = try await item.load(.dataValue), !data.isEmpty {
+                    // Present even when it is too large to keep for display.
+                    md.hasArtwork = true
+                    if data.count <= 4 * 1024 * 1024 {
+                        md.artworkData = data
+                        break
+                    }
                 }
             }
             try Task.checkCancellation()

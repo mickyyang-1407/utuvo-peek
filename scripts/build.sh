@@ -34,6 +34,7 @@ run 06-extension swiftc "${FLAGS[@]}" -application-extension -I "$OUT/modules" -
     -o "$EXT/Contents/MacOS/UTUVOPeekPreview"
 mkdir -p "$APP/Contents/Resources"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/Resources/Assets.car" "$APP/Contents/Resources/Assets.car"
 # Pre-rendered Blender plates (scripts/blender/render_ui.sh); the preview only draws them.
 mkdir -p "$EXT/Contents/Resources"
 cp "$ROOT"/Resources/UI/*.png "$APP/Contents/Resources/"

@@ -17,6 +17,8 @@ import PeekCore
     }
     @Published public var isLoading = false
     @Published public var errorMessage: String?
+    /// The header was readable but the audio was not, to its declared end: only file details are shown.
+    @Published public var audioUnreadable = false
     /// Per-channel min/max lanes (at most 24).
     @Published public var lanes: [WaveformGenerator.Buckets] = []
     @Published public var analysis: AudioAnalysis?
@@ -24,6 +26,8 @@ import PeekCore
     @Published public var analysisProgress: Double?
     /// Files above the automatic budget wait for an explicit "Measure" click.
     @Published public var analysisDeferred = false
+    /// The last pass ended without a result; it runs again only when asked.
+    @Published public var analysisFailed = false
     /// Live playback meters in dBFS (peak and average), one per channel.
     public var meterPeak: [Float] {
         get { playback.meterPeak }
@@ -59,17 +63,24 @@ private struct WithPlayback<Content: View>: View {
 /// Shared playback implementation. The Quick Look extension opts into autoplay.
 @MainActor open class AudioPreviewController: NSViewController {
     public let model = PreviewModel()
-    private var worker: Task<(AudioMetadata, [WaveformGenerator.Buckets]), Error>?
+    private var worker: Task<(AudioMetadata, [WaveformGenerator.Buckets]?), Error>?
     private var analysisTask: Task<Void, Never>?
     /// Automatic analysis budget: about 30 minutes of 48 kHz stereo.
     public static let automaticAnalysisSamples: Int64 = 48_000 * 1_800 * 2
     private var generation = UUID()
     private var url: URL?
+    /// The file being loaded or shown. Hiding the view keeps it; only `cancelPreview()` forgets it.
+    private var source: URL?
+    private var resumeTask: Task<Void, Never>?
+    private var analysisInterrupted = false
     private var player: AVAudioPlayer?
     /// Files with more than two channels: direct out or binaural (MultichannelPlayer).
     private var multi: MultichannelPlayer?
     private var isMultichannel: Bool { (model.metadata?.channels ?? 0) > 2 }
     private var timer: Timer?
+    /// The playback failure last shown, so a later successful start clears that message and no other.
+    private var playbackError: String?
+    private static let analysisError = "Loudness could not be measured for this file."
     public var playbackAllowed = true
     /// Only the standalone host supplies a file picker; Quick Look supplies its file.
     public var openFileAction: (() -> Void)?
@@ -88,18 +99,24 @@ private struct WithPlayback<Content: View>: View {
 
     open func prepare(_ newURL: URL) async throws {
         cancelPreview()
+        source = newURL
         _ = view // QL may call prepare before loading the view.
         let id = UUID()
         generation = id
         model.metadata = nil; model.waveform = nil; model.errorMessage = nil
         model.lanes = []; model.analysis = nil; model.analysisProgress = nil; model.analysisDeferred = false
-        model.isLoading = true
+        model.analysisFailed = false
+        model.isLoading = true; model.audioUnreadable = false
         let task = Task.detached(priority: .userInitiated) {
             // This synchronous decode is explicitly on a detached executor.
             assert(!Thread.isMainThread)
             let assembler = MetadataAssembler()
             var md = try assembler.assemble(newURL, isCancelled: { Task.isCancelled })
-            let lanes = try WaveformGenerator().generateChannels(from: newURL, isCancelled: { Task.isCancelled })
+            // nil: the details are good but the audio could not be read through. Never a partial waveform.
+            let lanes: [WaveformGenerator.Buckets]?
+            do { lanes = try WaveformGenerator().generateChannels(from: newURL, isCancelled: { Task.isCancelled }) }
+            catch is CancellationError { throw CancellationError() }
+            catch { lanes = nil }
             do { md = try await assembler.addArtwork(to: md, url: newURL) }
             catch is CancellationError { throw CancellationError() }
             catch { md.warnings.append("Embedded artwork could not be read.") }
@@ -114,15 +131,23 @@ private struct WithPlayback<Content: View>: View {
                 return result
             } onCancel: { task.cancel() }
             guard generation == id else { throw CancellationError() }
-            model.metadata = result.0; model.lanes = result.1
-            model.waveform = WaveformGenerator.combine(result.1)
+            guard let lanes = result.1 else {
+                // No url and no source: nothing can play, measure or resume this file.
+                model.audioUnreadable = true
+                model.errorMessage = "This audio could not be read to the end; the file may be incomplete or damaged. Waveform, playback and loudness are unavailable. The duration shown is what the file declares."
+                model.metadata = result.0
+                model.isLoading = false; worker = nil; source = nil
+                return
+            }
+            model.metadata = result.0; model.lanes = lanes
+            model.waveform = WaveformGenerator.combine(lanes)
             model.mode = (result.0.channels ?? 1) > 2 ? .channels : .waveform
             model.isLoading = false; worker = nil; url = newURL
             let samples = Int64(((result.0.durationSeconds ?? 0) * (result.0.sampleRateHz ?? 0)).rounded()) * Int64(max(1, result.0.channels ?? 1))
             if samples <= Self.automaticAnalysisSamples { startAnalysis() } else { model.analysisDeferred = true }
         } catch {
             if generation == id {
-                worker = nil; model.isLoading = false
+                worker = nil; model.isLoading = false; source = nil
                 model.errorMessage = error is CancellationError ? "Preview cancelled." : "Could not preview: \(error.localizedDescription)"
             }
             throw error
@@ -134,6 +159,8 @@ private struct WithPlayback<Content: View>: View {
         guard let url, analysisTask == nil, model.analysis == nil else { return }
         let id = generation
         model.analysisDeferred = false
+        model.analysisFailed = false
+        if model.errorMessage == Self.analysisError { model.errorMessage = nil }
         model.analysisProgress = 0
         let labels = model.metadata?.channelLabels ?? []
         analysisTask = Task { [weak self] in
@@ -151,29 +178,59 @@ private struct WithPlayback<Content: View>: View {
             self.analysisTask = nil
             self.model.analysisProgress = nil
             if let result { self.model.analysis = result } else if !Task.isCancelled {
-                self.model.errorMessage = "Loudness could not be measured for this file."
+                self.model.analysisFailed = true
+                self.model.errorMessage = Self.analysisError
             }
         }
     }
 
     public func cancelPreview() {
+        suspendPreview()
+        source = nil; analysisInterrupted = false
+    }
+    /// Stops all work and playback and makes the file unplayable until the view returns.
+    private func suspendPreview() {
         generation = UUID()
+        resumeTask?.cancel(); resumeTask = nil
+        if analysisTask != nil { analysisInterrupted = true }
         worker?.cancel(); worker = nil
         analysisTask?.cancel(); analysisTask = nil; model.analysisProgress = nil
         stopPlayback(); url = nil; model.isLoading = false
     }
+    /// Undoes `suspendPreview()`. Never starts playback.
+    private func resumePreview() {
+        guard let source, url == nil, worker == nil, resumeTask == nil else { return }
+        if model.metadata != nil {
+            url = source
+            if analysisInterrupted { analysisInterrupted = false; startAnalysis() }
+        } else {
+            // The load was interrupted: run it again.
+            resumeTask = Task { [weak self] in
+                guard !Task.isCancelled, let self else { return }
+                self.resumeTask = nil // prepare() must not cancel the task it runs in.
+                try? await self.prepare(source) // Failures are shown by the shared model.
+            }
+        }
+    }
+    open override func viewDidAppear() {
+        super.viewDidAppear()
+        resumePreview()
+    }
     open override func viewWillDisappear() {
         super.viewWillDisappear()
-        cancelPreview()
+        suspendPreview()
     }
-    deinit { worker?.cancel(); analysisTask?.cancel(); timer?.invalidate(); player?.stop(); multi?.stop() }
+    deinit { resumeTask?.cancel(); worker?.cancel(); analysisTask?.cancel(); timer?.invalidate(); player?.stop(); multi?.stop() }
 
     /// Seeking stores a position without starting or even creating a player.
     public func seek(to fraction: Double) {
         guard fraction.isFinite else { return }
         model.fraction = min(1, max(0, fraction))
         if let player { player.currentTime = player.duration * model.fraction }
-        if let multi, multi.isPlaying { try? multi.play(from: multi.duration * model.fraction) }
+        if let multi, multi.isPlaying {
+            do { try multi.play(from: multi.duration * model.fraction) }
+            catch { playbackFailed(error) }
+        }
     }
     public func togglePlayback() {
         guard playbackAllowed, let url else { return }
@@ -192,7 +249,7 @@ private struct WithPlayback<Content: View>: View {
             guard player.prepareToPlay(), player.play() else {
                 throw NSError(domain: "Peek", code: 2, userInfo: [NSLocalizedDescriptionKey: "The audio device could not start playback."])
             }
-            model.isPlaying = true
+            playbackStarted()
             clearTimer()
             let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
@@ -201,26 +258,29 @@ private struct WithPlayback<Content: View>: View {
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } catch {
-            model.errorMessage = "Playback failed: \(error.localizedDescription)"
-            stopPlayback()
+            playbackFailed(error)
         }
     }
     private func toggleMultichannel(_ url: URL) {
         if let multi, multi.isPlaying {
-            _ = multi.pause(); model.isPlaying = false; clearTimer()
+            // The timer lags by up to 50 ms: resume from where the player actually paused.
+            let position = multi.pause()
+            if multi.duration > 0 { model.fraction = min(1, max(0, position / multi.duration)) }
+            model.isPlaying = false; clearTimer()
             model.meterPeak = []; model.meterAverage = []; return
         }
         do {
             if multi == nil {
                 let m = try MultichannelPlayer(url: url)
-                m.onLevels = { [weak self] peak, average in
+                // m owns these closures, so they must not own m.
+                m.onLevels = { [weak self, weak m] peak, average in
                     DispatchQueue.main.async {
-                        guard let self, self.multi === m, m.isPlaying else { return }
+                        guard let self, let m, self.multi === m, m.isPlaying else { return }
                         self.model.meterPeak = peak; self.model.meterAverage = average
                     }
                 }
-                m.onFinished = { [weak self] in
-                    guard let self, self.multi === m else { return }
+                m.onFinished = { [weak self, weak m] in
+                    guard let self, let m, self.multi === m else { return }
                     self.model.isPlaying = false; self.model.fraction = 1; self.clearTimer()
                     self.model.meterPeak = []; self.model.meterAverage = []
                 }
@@ -229,7 +289,7 @@ private struct WithPlayback<Content: View>: View {
             }
             guard let multi else { return }
             try multi.play(from: multi.duration * (model.fraction >= 1 ? 0 : model.fraction))
-            model.isPlaying = true
+            playbackStarted()
             clearTimer()
             let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -241,9 +301,19 @@ private struct WithPlayback<Content: View>: View {
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } catch {
-            model.errorMessage = "Playback failed: \(error.localizedDescription)"
-            stopPlayback()
+            playbackFailed(error)
         }
+    }
+
+    private func playbackStarted() {
+        if playbackError != nil, model.errorMessage == playbackError { model.errorMessage = nil }
+        playbackError = nil
+        model.isPlaying = true
+    }
+    private func playbackFailed(_ error: Error) {
+        playbackError = "Playback failed: \(error.localizedDescription)"
+        model.errorMessage = playbackError
+        releasePlayback()
     }
 
     private func tick() {
@@ -258,9 +328,14 @@ private struct WithPlayback<Content: View>: View {
         model.meterAverage = (0..<n).map { player.averagePower(forChannel: $0) }
     }
     public func stopPlayback() {
+        releasePlayback()
+        model.fraction = 0
+    }
+    /// Tears the players down but keeps the position, so a failed start can be retried from there.
+    private func releasePlayback() {
         player?.stop(); player = nil
         multi?.stop(); multi = nil; model.playbackRoute = nil
-        clearTimer(); model.isPlaying = false; model.fraction = 0
+        clearTimer(); model.isPlaying = false
         model.meterPeak = []; model.meterAverage = []
     }
     private func clearTimer() { timer?.invalidate(); timer = nil }
@@ -281,9 +356,9 @@ private struct PreviewView: View {
                     VStack(alignment: .leading, spacing: 24) {
                         header(md)
                         if let error = model.errorMessage { message(error, symbol: "exclamationmark.circle", color: .red) }
-                        audioPlayer(md)
+                        if !model.audioUnreadable { audioPlayer(md) }
                         facts(md)
-                        loudness(md)
+                        if !model.audioUnreadable { loudness(md) }
                         details(md)
                         ForEach(Array(md.warnings.enumerated()), id: \.offset) { _, warning in
                             message(warning, symbol: "exclamationmark.triangle", color: .orange)
@@ -439,6 +514,9 @@ private struct PreviewView: View {
                     } else if model.analysisDeferred {
                         Button("Analyse this file", action: measure).modifier(GlassControl(prominent: false))
                         Text("Long file — analysis runs only when you ask.").font(.caption).foregroundStyle(.secondary)
+                    } else if model.analysisFailed {
+                        Button("Try analysis again", action: measure).modifier(GlassControl(prominent: false))
+                        Text("Analysis did not finish.").font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text("No spectrum for this file.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -469,6 +547,11 @@ private struct PreviewView: View {
                     Text("Loudness is measured on request for long files.").font(.system(size: 12)).foregroundStyle(.secondary)
                     Button("Measure loudness", action: measure).modifier(GlassControl(prominent: false))
                 }.frame(maxWidth: .infinity)
+            } else if model.analysisFailed {
+                HStack(spacing: 12) {
+                    Text("Loudness was not measured.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Button("Try again", action: measure).modifier(GlassControl(prominent: false))
+                }.frame(maxWidth: .infinity)
             }
         }
         .padding(.vertical, 16)
@@ -489,9 +572,11 @@ private struct PreviewView: View {
             .accessibilityElement(children: .combine)
     }
 
+    private var durationTitle: String { model.audioUnreadable ? "Declared duration" : "Duration" }
+
     private func facts(_ md: AudioMetadata) -> some View {
         HStack(spacing: 0) {
-            fact("Duration", time(md.durationSeconds))
+            fact(durationTitle, time(md.durationSeconds))
             Divider().frame(height: 30)
             fact("Sample rate", md.sampleRateHz.map { "\(($0 / 1000).formatted(.number.precision(.fractionLength(0...6)))) kHz" } ?? "—")
             Divider().frame(height: 30)
@@ -516,7 +601,7 @@ private struct PreviewView: View {
         VStack(alignment: .leading, spacing: 16) {
             DisclosureGroup(isExpanded: $model.showFileDetails) {
                 VStack(spacing: 10) {
-                    row("Duration", md.durationSeconds.map { String(format: "%.6f seconds", $0) })
+                    row(durationTitle, md.durationSeconds.map { String(format: "%.6f seconds", $0) })
                     row("Sample rate", md.sampleRateHz.map { "\($0.formatted(.number.precision(.fractionLength(0...6)))) Hz" })
                     row("Bit depth", md.bitDepth.map { "\($0)-bit" } ?? "Not specified / not applicable")
                     row("Channel layout", md.channelLayoutName ?? "Not specified by file")
